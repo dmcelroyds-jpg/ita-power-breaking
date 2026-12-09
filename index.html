@@ -110,9 +110,9 @@
                         </span>
                     </div>
                     <div class="flex items-center gap-1.5 mt-0.5">
-                        <span id="sync-indicator-dot" class="w-2 h-2 rounded-full bg-zinc-400"></span>
+                        <span id="sync-indicator-dot" class="w-2 h-2 rounded-full bg-itaLime"></span>
                         <span id="sync-indicator-text" class="text-[11px] font-semibold text-zinc-600">
-                            Local Mode (Add Firebase Config for Shared Sync)
+                            Live Shared Club Sync (Firebase)
                         </span>
                     </div>
                 </div>
@@ -571,7 +571,7 @@
 
                 <div class="text-xs text-zinc-400 bg-itaPitch border border-itaBorder rounded-xl p-3.5 space-y-1">
                     <p><strong class="text-zinc-200">Account / Auth ID:</strong> <span id="profile-uid-text" class="font-mono">Guest Session</span></p>
-                    <p><strong class="text-zinc-200">Backend Sync Status:</strong> <span id="profile-sync-status" class="text-zinc-300">Local Storage</span></p>
+                    <p><strong class="text-zinc-200">Backend Sync Status:</strong> <span id="profile-sync-status" class="text-zinc-300">Connected</span></p>
                     <p><strong class="text-zinc-200">Role Permissions:</strong> <span id="profile-role-desc">Standard club member</span></p>
                 </div>
             </div>
@@ -695,7 +695,7 @@
                     </summary>
                     <div class="mt-2.5 space-y-2">
                         <p class="text-[11px] text-zinc-400">
-                            Paste your Firebase Web Config JSON (or set <code class="text-zinc-200">window.ITA_FIREBASE_CONFIG</code> in code) so all phones sync to the same Firestore club database.
+                            Connected to <code class="text-zinc-200">ita-power-breaking</code>. You can override the config JSON here if needed.
                         </p>
                         <textarea
                             id="firebase-config-input"
@@ -716,7 +716,7 @@
                                 onclick="clearFirebaseConfigFromModal()"
                                 class="text-[11px] font-semibold text-zinc-400 hover:text-red-400"
                             >
-                                Clear Config
+                                Reset Override
                             </button>
                         </div>
                     </div>
@@ -764,17 +764,17 @@
         } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
 
         // -------------------------------------------------------------------------
-        // SHARED FIREBASE BACKEND CONFIG
-        // Paste your Firebase project web config here so every club member's phone
-        // connects to the exact same Firestore database and Google login.
+        // SHARED FIREBASE BACKEND CONFIG (Pre-configured for ita-power-breaking)
         // -------------------------------------------------------------------------
         window.ITA_FIREBASE_CONFIG = window.ITA_FIREBASE_CONFIG || {
-            apiKey: "",
-            authDomain: "",
-            projectId: "",
-            storageBucket: "",
-            messagingSenderId: "",
-            appId: ""
+            apiKey: "AIzaSyByLME9SmC8Wcx_OfQJ0zWl3V9s5vDUZPA",
+            authDomain: "ita-power-breaking.firebaseapp.com",
+            databaseURL: "https://ita-power-breaking-default-rtdb.europe-west1.firebasedatabase.app",
+            projectId: "ita-power-breaking",
+            storageBucket: "ita-power-breaking.firebasestorage.app",
+            messagingSenderId: "289853497734",
+            appId: "1:289853497734:web:373495ccf2aaad69830c07",
+            measurementId: "G-LLWMT5JM2B"
         };
 
         const ITA_TECHNIQUES = [
@@ -874,8 +874,8 @@
                 if (profileSync) profileSync.textContent = "Connected — Real-time Firestore sync across club phones";
             } else {
                 if (dot) dot.className = "w-2 h-2 rounded-full bg-amber-400";
-                if (text) text.textContent = "Local Mode (Add Firebase Config for Shared Sync)";
-                if (profileSync) profileSync.textContent = "Local browser storage (open Login / Club → Shared Firebase Backend Settings to connect)";
+                if (text) text.textContent = "Connecting to Shared Club Sync...";
+                if (profileSync) profileSync.textContent = "Syncing with Firestore...";
             }
         }
 
@@ -983,10 +983,6 @@
         // SHARED FIREBASE BACKEND CONNECTION & REAL-TIME SYNC
         // -------------------------------------------------------------------------
         function resolveFirebaseConfig() {
-            const codeCfg = window.ITA_FIREBASE_CONFIG;
-            if (codeCfg && codeCfg.apiKey && codeCfg.projectId) {
-                return codeCfg;
-            }
             try {
                 const saved = localStorage.getItem(FIREBASE_CONFIG_STORAGE_KEY);
                 if (saved) {
@@ -996,6 +992,10 @@
                     }
                 }
             } catch (e) {}
+            const codeCfg = window.ITA_FIREBASE_CONFIG;
+            if (codeCfg && codeCfg.apiKey && codeCfg.projectId) {
+                return codeCfg;
+            }
             return null;
         }
 
@@ -1016,8 +1016,10 @@
                     snapshot.forEach((docSnap) => {
                         cloudAttempts.push({ id: docSnap.id, ...docSnap.data() });
                     });
-                    attempts = cloudAttempts;
-                    saveStoreToStorage();
+                    if (cloudAttempts.length > 0) {
+                        attempts = cloudAttempts;
+                        saveStoreToStorage();
+                    }
                     renderAllViews();
                 },
                 () => {
@@ -1031,8 +1033,10 @@
                             snapshot.forEach((docSnap) => {
                                 cloudAttempts.push({ id: docSnap.id, ...docSnap.data() });
                             });
-                            attempts = cloudAttempts.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
-                            saveStoreToStorage();
+                            if (cloudAttempts.length > 0) {
+                                attempts = cloudAttempts.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+                                saveStoreToStorage();
+                            }
                             renderAllViews();
                         },
                         () => {
@@ -1118,21 +1122,25 @@
                 localStorage.removeItem(FIREBASE_CONFIG_STORAGE_KEY);
             } catch (e) {}
             const input = document.getElementById("firebase-config-input");
-            if (input) input.value = "";
-            isCloudConnected = false;
-            updateSyncStatusBadge();
-            showStatusBanner("Cleared saved Firebase config.");
+            if (input) input.value = JSON.stringify(window.ITA_FIREBASE_CONFIG, null, 2);
+            connectSharedFirebase();
+            showStatusBanner("Reverted to built-in ita-power-breaking Firebase config.");
         };
 
         async function syncAttemptToCloud(attemptObj) {
             if (!db) return;
             try {
+                if (auth && !auth.currentUser) {
+                    await signInAnonymously(auth);
+                }
                 const payload = { ...attemptObj };
                 if (typeof payload.videoDataUrl === "string" && payload.videoDataUrl.length > 650000) {
                     payload.videoDataUrl = null;
                 }
                 await setDoc(doc(db, FIRESTORE_COLLECTION, attemptObj.id), payload, { merge: true });
-            } catch (err) {}
+            } catch (err) {
+                console.warn("Firestore sync warning:", err);
+            }
         }
 
         // -------------------------------------------------------------------------
@@ -1182,6 +1190,7 @@
                             return;
                         } catch (e) {}
                     }
+                    showStatusBanner(`Google Sign-In note: ${err?.message || "Please verify dmcelroyds-jpg.github.io is added in Firebase Authorized Domains."}`);
                     memberProfile.name = document.getElementById("auth-name").value.trim() || "Google ITA Member";
                     memberProfile.email = document.getElementById("auth-email").value.trim() || "member@google-ita.ie";
                     memberProfile.isAdmin = true;
@@ -1194,8 +1203,6 @@
 
             if (typedClub) {
                 memberProfile.club = typedClub;
-            } else if (!memberProfile.club) {
-                memberProfile.club = "Meath Taekwon-Do";
             }
 
             saveStoreToStorage();
@@ -1205,7 +1212,7 @@
             if (!typedClub) {
                 document.getElementById("auth-name").value = memberProfile.name;
                 document.getElementById("auth-email").value = memberProfile.email;
-                showStatusBanner("Google account linked! Confirm your ITA Club and click Save & Continue.");
+                showStatusBanner("Google account linked! Enter your ITA Club and click Save & Continue.");
                 return;
             }
 
