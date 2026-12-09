@@ -762,6 +762,13 @@
             query,
             orderBy
         } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+        import {
+            getStorage,
+            ref as storageRef,
+            uploadBytes,
+            getDownloadURL,
+            deleteObject
+        } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-storage.js";
 
         // -------------------------------------------------------------------------
         // SHARED FIREBASE BACKEND CONFIG (Pre-configured for ita-power-breaking)
@@ -792,6 +799,7 @@
         let app = null;
         let auth = null;
         let db = null;
+        let storage = null;
         let currentUser = null;
         let firestoreUnsubscribe = null;
         let isCloudConnected = false;
@@ -801,6 +809,8 @@
         let leaderboardSortMode = "total";
         let selectedOutcomeBroken = true;
         let selectedVideoDataUrl = null;
+        let selectedVideoFile = null;
+        let selectedVideoObjectUrl = null;
         let selectedVideoLabel = "";
 
         let memberProfile = {
@@ -1062,6 +1072,7 @@
                 app = existingApps.length > 0 ? existingApps[0] : initializeApp(cfg);
                 auth = getAuth(app);
                 db = getFirestore(app);
+                storage = getStorage(app);
                 isCloudConnected = true;
                 updateSyncStatusBadge();
 
@@ -1428,25 +1439,24 @@
             const file = event.target.files?.[0];
             if (!file) return;
 
+            if (!file.type.startsWith("video/")) {
+                showStatusBanner("Please choose a video file.");
+                event.target.value = "";
+                return;
+            }
+
+            if (selectedVideoObjectUrl) URL.revokeObjectURL(selectedVideoObjectUrl);
+            selectedVideoFile = file;
+            selectedVideoDataUrl = null;
             selectedVideoLabel = `${file.name} (${(file.size / (1024 * 1024)).toFixed(1)} MB)`;
             const previewBox = document.getElementById("video-preview-box");
             const videoEl = document.getElementById("attempt-video-preview");
             const infoEl = document.getElementById("video-file-info");
 
-            const objectUrl = URL.createObjectURL(file);
-            if (videoEl) videoEl.src = objectUrl;
+            selectedVideoObjectUrl = URL.createObjectURL(file);
+            if (videoEl) videoEl.src = selectedVideoObjectUrl;
             if (infoEl) infoEl.textContent = selectedVideoLabel;
             if (previewBox) previewBox.classList.remove("hidden");
-
-            if (file.size <= 3.5 * 1024 * 1024) {
-                const reader = new FileReader();
-                reader.onload = () => {
-                    if (typeof reader.result === "string") selectedVideoDataUrl = reader.result;
-                };
-                reader.readAsDataURL(file);
-            } else {
-                selectedVideoDataUrl = objectUrl;
-            }
         };
 
         window.createPracticeClip = function createPracticeClip() {
@@ -1465,13 +1475,15 @@
                     };
                     recorder.onstop = () => {
                         const blob = new Blob(chunks, { type: "video/webm" });
-                        const url = URL.createObjectURL(blob);
-                        selectedVideoDataUrl = url;
+                        if (selectedVideoObjectUrl) URL.revokeObjectURL(selectedVideoObjectUrl);
+                        selectedVideoFile = new File([blob], "ita-demo-breaking-clip.webm", { type: "video/webm" });
+                        selectedVideoDataUrl = null;
+                        selectedVideoObjectUrl = URL.createObjectURL(blob);
                         selectedVideoLabel = "Demo Breaking Clip (0:01.2)";
                         const previewBox = document.getElementById("video-preview-box");
                         const videoEl = document.getElementById("attempt-video-preview");
                         const infoEl = document.getElementById("video-file-info");
-                        if (videoEl) videoEl.src = url;
+                        if (videoEl) videoEl.src = selectedVideoObjectUrl;
                         if (infoEl) infoEl.textContent = selectedVideoLabel;
                         if (previewBox) previewBox.classList.remove("hidden");
                     };
@@ -1500,6 +1512,7 @@
             }
 
             selectedVideoDataUrl = null;
+            selectedVideoFile = null;
             selectedVideoLabel = "Demo Clip Ready";
             const previewBox = document.getElementById("video-preview-box");
             const infoEl = document.getElementById("video-file-info");
@@ -1509,10 +1522,13 @@
 
         window.clearSelectedVideo = function clearSelectedVideo() {
             selectedVideoDataUrl = null;
+            selectedVideoFile = null;
             selectedVideoLabel = "";
             const previewBox = document.getElementById("video-preview-box");
             const videoEl = document.getElementById("attempt-video-preview");
             if (videoEl) videoEl.src = "";
+            if (selectedVideoObjectUrl) URL.revokeObjectURL(selectedVideoObjectUrl);
+            selectedVideoObjectUrl = null;
             if (previewBox) previewBox.classList.add("hidden");
         };
 
@@ -1528,9 +1544,57 @@
             const rawBoards = getCurrentRawBoards();
             const calc = computeEffectiveBoards(rawBoards, boardType);
             const notes = document.getElementById("attempt-notes").value.trim();
+            const attemptId = `attempt-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+            let videoUrl = null;
+            let videoPath = null;
+            let videoDataUrl = selectedVideoDataUrl;
+
+            if (selectedVideoFile && db) {
+                if (!currentUser || !storage) {
+                    showStatusBanner("Sign in with Google before uploading a video to the shared club feed.");
+                    return;
+                }
+                if (selectedVideoFile.size > 100 * 1024 * 1024) {
+                    showStatusBanner("Videos must be 100 MB or smaller.");
+                    return;
+                }
+                const safeName = (selectedVideoFile.name || "breaking-video.webm")
+                    .replace(/[^a-zA-Z0-9._-]/g, "_")
+                    .slice(-80);
+                videoPath = `attempt-videos/${currentUser.uid}/${attemptId}/${Date.now()}-${safeName}`;
+                showStatusBanner("Uploading your video to the club feed...");
+                try {
+                    const uploaded = await uploadBytes(storageRef(storage, videoPath), selectedVideoFile, {
+                        contentType: selectedVideoFile.type || "video/webm",
+                        customMetadata: { ownerUid: currentUser.uid, attemptId }
+                    });
+                    videoUrl = await getDownloadURL(uploaded.ref);
+                } catch (err) {
+                    console.error("Video upload failed:", err);
+                    showStatusBanner("The video could not be uploaded. Check that Firebase Storage is enabled and its rules are published.");
+                    return;
+                }
+            } else if (selectedVideoFile) {
+                // In local-only mode keep only small clips in browser storage.
+                if (selectedVideoFile.size > 400 * 1024) {
+                    showStatusBanner("Connect the shared Firebase feed to save videos larger than 400 KB.");
+                    return;
+                }
+                try {
+                    videoDataUrl = await new Promise((resolve, reject) => {
+                        const reader = new FileReader();
+                        reader.onload = () => resolve(typeof reader.result === "string" ? reader.result : null);
+                        reader.onerror = reject;
+                        reader.readAsDataURL(selectedVideoFile);
+                    });
+                } catch (err) {
+                    showStatusBanner("The selected video could not be read. Please choose it again.");
+                    return;
+                }
+            }
 
             const newAttempt = {
-                id: `attempt-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+                id: attemptId,
                 memberName: memberProfile.name,
                 memberClub: memberProfile.club,
                 memberRank: memberProfile.rank || "1st Dan (Black Belt)",
@@ -1541,7 +1605,9 @@
                 effectiveBoards: calc.effectiveBoards,
                 broken: selectedOutcomeBroken,
                 notes,
-                videoDataUrl: selectedVideoDataUrl,
+                videoUrl,
+                videoPath,
+                videoDataUrl,
                 createdAt: Date.now(),
                 cheers: 0,
                 comments: []
@@ -1614,6 +1680,13 @@
                     showStatusBanner("Firebase refused the delete. Check that the latest Firestore rules are published and your role is up to date.");
                     return;
                 }
+                if (target.videoPath && storage) {
+                    try {
+                        await deleteObject(storageRef(storage, target.videoPath));
+                    } catch (e) {
+                        console.warn("Could not remove the attempt video from Firebase Storage:", e);
+                    }
+                }
             }
             attempts = attempts.filter(a => a.id !== attemptId);
             saveStoreToStorage();
@@ -1674,8 +1747,9 @@
                     ? `<span class="px-2.5 py-1 rounded-full text-[11px] font-black uppercase bg-itaLime text-zinc-950">BROKEN</span>`
                     : `<span class="px-2.5 py-1 rounded-full text-[11px] font-extrabold uppercase bg-amber-400/20 text-amber-300 border border-amber-400/40">NOT BROKEN</span>`;
 
-                const videoHtml = item.videoDataUrl
-                    ? `<video src="${item.videoDataUrl}" controls playsinline class="w-full h-52 object-cover rounded-xl bg-black border border-itaBorder"></video>`
+                const videoSource = item.videoUrl || item.videoDataUrl;
+                const videoHtml = videoSource
+                    ? `<video src="${escapeHtml(videoSource)}" controls playsinline preload="metadata" class="w-full max-h-80 object-contain rounded-xl bg-black border border-itaBorder"></video>`
                     : `<div class="w-full h-36 rounded-xl bg-itaPitch border border-itaBorder flex flex-col items-center justify-center text-center p-4">
                         <span class="text-xs font-extrabold uppercase tracking-wider text-itaLime">ITA Breaking Log</span>
                         <span class="text-xs text-zinc-400 mt-1">${escapeHtml(item.technique)}</span>
