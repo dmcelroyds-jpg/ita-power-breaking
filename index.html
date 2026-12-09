@@ -294,31 +294,37 @@
             <div class="max-w-3xl mx-auto bg-itaCard border border-itaBorder rounded-2xl p-5 sm:p-7 space-y-6">
                 <div class="border-b border-itaBorder pb-4">
                     <span class="inline-block px-2.5 py-1 rounded-full text-[11px] font-extrabold uppercase tracking-wider bg-itaLime text-zinc-950 mb-2">
-                        YouTube Video &amp; Board Calculator
+                        Direct Video Upload &amp; Board Calculator
                     </span>
                     <h2 class="text-2xl font-black text-white">Record Breaking Attempt</h2>
                     <p class="text-sm text-zinc-400 mt-1">
-                        Upload your clip to YouTube as Unlisted, paste its link here, then record your ITA technique and board count.
+                        Upload your breaking clip directly in the app, then record your ITA technique and board count.
                     </p>
                 </div>
 
                 <form id="attempt-form" onsubmit="handleAttemptSubmit(event)" class="space-y-6">
-                    <!-- YouTube Unlisted Link -->
+                    <!-- Direct video upload -->
                     <div class="space-y-3">
                         <label class="block text-xs font-bold uppercase tracking-wider text-zinc-300">
-                            1. YouTube Unlisted Video (Optional)
+                            1. Breaking Video (Optional)
                         </label>
-                        <input
-                            id="attempt-video-url"
-                            type="url"
-                            inputmode="url"
-                            placeholder="Paste a YouTube link, e.g. https://youtu.be/..."
-                            oninput="previewYouTubeVideo()"
-                            class="w-full rounded-xl bg-itaPitch border border-itaBorder px-4 py-3 text-sm text-white placeholder-zinc-500 focus:outline-none focus:border-itaLime"
-                        />
-                        <p class="text-xs text-zinc-500">Upload the clip to YouTube, set visibility to Unlisted, then paste its share link. Anyone with the link can watch it.</p>
-                        <div id="video-preview-box" class="hidden rounded-2xl overflow-hidden bg-black border border-itaBorder p-3">
-                            <iframe id="attempt-video-preview" title="YouTube video preview" class="w-full aspect-video rounded-xl bg-black" src="" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share" referrerpolicy="strict-origin-when-cross-origin" allowfullscreen></iframe>
+                        <div class="flex flex-wrap gap-3">
+                            <label class="cursor-pointer inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-itaLime text-zinc-950 font-extrabold text-sm hover:bg-itaLimeDark transition">
+                                <span>Record with Phone Camera</span>
+                                <input id="camera-video-input" type="file" accept="video/*" capture="environment" onchange="handleVideoSelected(event)" class="hidden" />
+                            </label>
+                            <label class="cursor-pointer inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-zinc-800 text-white font-bold text-sm hover:bg-zinc-700 border border-itaBorder transition">
+                                <span>Choose Video</span>
+                                <input id="upload-video-input" type="file" accept="video/*" onchange="handleVideoSelected(event)" class="hidden" />
+                            </label>
+                        </div>
+                        <p class="text-xs text-zinc-500">The clip uploads from your device to Cloudinary; the app saves its playback link with the attempt so club members can watch it in the feed.</p>
+                        <div id="video-preview-box" class="hidden rounded-2xl overflow-hidden bg-black border border-itaBorder p-3 space-y-2">
+                            <video id="attempt-video-preview" controls playsinline class="w-full max-h-72 rounded-xl bg-black"></video>
+                            <div class="flex items-center justify-between text-xs text-zinc-400">
+                                <span id="video-file-info">Ready to upload</span>
+                                <button type="button" onclick="clearSelectedVideo()" class="text-red-400 hover:underline font-semibold">Remove Video</button>
+                            </div>
                         </div>
                     </div>
 
@@ -746,6 +752,13 @@
             measurementId: "G-LLWMT5JM2B"
         };
 
+        // Set these two public values in GitHub after creating a restricted unsigned
+        // video upload preset in Cloudinary. Never put a Cloudinary API secret here.
+        window.ITA_CLOUDINARY_CONFIG = window.ITA_CLOUDINARY_CONFIG || {
+            cloudName: "YOUR_CLOUD_NAME",
+            uploadPreset: "YOUR_UNSIGNED_VIDEO_PRESET"
+        };
+
         const ITA_TECHNIQUES = [
             "Ap Joomuk Jirugi (Forefist Punch)",
             "Sonkal Taerigi (Knife-Hand Strike)",
@@ -769,6 +782,9 @@
         let activeLeaderboardTech = ITA_TECHNIQUES[0];
         let leaderboardSortMode = "total";
         let selectedOutcomeBroken = true;
+        let selectedVideoFile = null;
+        let selectedVideoObjectUrl = null;
+        let selectedVideoLabel = "";
 
         let memberProfile = {
             uid: "guest-member",
@@ -1407,24 +1423,58 @@
             return null;
         }
 
-        window.previewYouTubeVideo = function previewYouTubeVideo() {
-            const input = document.getElementById("attempt-video-url");
-            const previewBox = document.getElementById("video-preview-box");
-            const preview = document.getElementById("attempt-video-preview");
-            if (!input || !previewBox || !preview) return;
-            const value = input.value.trim();
-            const videoId = parseYouTubeVideoId(value);
-            if (!value || !videoId) {
-                preview.src = "";
-                previewBox.classList.add("hidden");
-                if (value) input.setCustomValidity("Paste a valid YouTube video link.");
-                else input.setCustomValidity("");
+        window.handleVideoSelected = function handleVideoSelected(event) {
+            const file = event.target.files?.[0];
+            if (!file) return;
+            if (!file.type.startsWith("video/")) {
+                showStatusBanner("Please choose a video file.");
+                event.target.value = "";
                 return;
             }
-            input.setCustomValidity("");
-            preview.src = `https://www.youtube-nocookie.com/embed/${encodeURIComponent(videoId)}?rel=0`;
-            previewBox.classList.remove("hidden");
+            if (selectedVideoObjectUrl) URL.revokeObjectURL(selectedVideoObjectUrl);
+            selectedVideoFile = file;
+            selectedVideoLabel = `${file.name} (${(file.size / (1024 * 1024)).toFixed(1)} MB)`;
+            selectedVideoObjectUrl = URL.createObjectURL(file);
+            const previewBox = document.getElementById("video-preview-box");
+            const preview = document.getElementById("attempt-video-preview");
+            const info = document.getElementById("video-file-info");
+            if (preview) preview.src = selectedVideoObjectUrl;
+            if (info) info.textContent = selectedVideoLabel;
+            if (previewBox) previewBox.classList.remove("hidden");
         };
+
+        window.clearSelectedVideo = function clearSelectedVideo() {
+            selectedVideoFile = null;
+            selectedVideoLabel = "";
+            if (selectedVideoObjectUrl) URL.revokeObjectURL(selectedVideoObjectUrl);
+            selectedVideoObjectUrl = null;
+            const previewBox = document.getElementById("video-preview-box");
+            const preview = document.getElementById("attempt-video-preview");
+            if (preview) preview.src = "";
+            if (previewBox) previewBox.classList.add("hidden");
+            ["camera-video-input", "upload-video-input"].forEach((id) => {
+                const input = document.getElementById(id);
+                if (input) input.value = "";
+            });
+        };
+
+        async function uploadVideoToCloudinary(file) {
+            const cloudName = String(window.ITA_CLOUDINARY_CONFIG?.cloudName || "").trim();
+            const uploadPreset = String(window.ITA_CLOUDINARY_CONFIG?.uploadPreset || "").trim();
+            if (!cloudName || cloudName === "YOUR_CLOUD_NAME" || !uploadPreset || uploadPreset === "YOUR_UNSIGNED_VIDEO_PRESET") {
+                throw new Error("Cloudinary settings are missing. Add your cloud name and unsigned upload preset in the app code.");
+            }
+            const formData = new FormData();
+            formData.append("file", file);
+            formData.append("upload_preset", uploadPreset);
+            const endpoint = `https://api.cloudinary.com/v1_1/${encodeURIComponent(cloudName)}/video/upload`;
+            const response = await fetch(endpoint, { method: "POST", body: formData });
+            const result = await response.json();
+            if (!response.ok || !result.secure_url) {
+                throw new Error(result.error?.message || "Cloudinary rejected the upload.");
+            }
+            return result;
+        }
 
         // -------------------------------------------------------------------------
         // ATTEMPTS, CHEERS, COMMENTS & ADMIN DELETE
@@ -1439,16 +1489,25 @@
             const calc = computeEffectiveBoards(rawBoards, boardType);
             const notes = document.getElementById("attempt-notes").value.trim();
             const attemptId = `attempt-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
-            const videoInput = document.getElementById("attempt-video-url");
-            const suppliedVideoUrl = videoInput?.value.trim() || "";
-            const videoId = suppliedVideoUrl ? parseYouTubeVideoId(suppliedVideoUrl) : null;
-            if (suppliedVideoUrl && !videoId) {
-                videoInput.setCustomValidity("Paste a valid YouTube video link.");
-                videoInput.reportValidity();
-                showStatusBanner("Please paste a valid YouTube video link, or leave the video field blank.");
-                return;
+            let videoUrl = null;
+            let cloudinaryPublicId = null;
+
+            if (selectedVideoFile) {
+                if (selectedVideoFile.size > 100 * 1000 * 1000) {
+                    showStatusBanner("Please choose a video smaller than 100 MB.");
+                    return;
+                }
+                showStatusBanner(`Uploading ${selectedVideoLabel} directly to the video host...`);
+                try {
+                    const uploaded = await uploadVideoToCloudinary(selectedVideoFile);
+                    videoUrl = uploaded.secure_url;
+                    cloudinaryPublicId = uploaded.public_id || null;
+                } catch (err) {
+                    console.error("Direct video upload failed:", err);
+                    showStatusBanner(err.message || "The video upload failed. Check the Cloudinary setup and try again.");
+                    return;
+                }
             }
-            const videoUrl = videoId ? `https://youtu.be/${videoId}` : null;
 
             const newAttempt = {
                 id: attemptId,
@@ -1463,6 +1522,7 @@
                 broken: selectedOutcomeBroken,
                 notes,
                 videoUrl,
+                cloudinaryPublicId,
                 videoDataUrl: null,
                 createdAt: Date.now(),
                 cheers: 0,
@@ -1474,8 +1534,7 @@
             await syncAttemptToCloud(newAttempt);
 
             document.getElementById("attempt-notes").value = "";
-            if (videoInput) videoInput.value = "";
-            window.previewYouTubeVideo();
+            window.clearSelectedVideo();
             setBoardCount(1);
             setAttemptOutcome(true);
 
